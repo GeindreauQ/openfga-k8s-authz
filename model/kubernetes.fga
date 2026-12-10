@@ -1,0 +1,135 @@
+model
+  schema 1.1
+
+# Droits Kubernetes accordés par relations. Trois paliers, calqués sur les
+# ClusterRoles view, edit et admin :
+#   viewer  lire (sauf les Secrets)
+#   editor  écrire, exec, lire les Secrets
+#   admin   RBAC, jetons de comptes de service, et sur le cluster : ressources
+#           cluster-wide et namespaces
+#
+# Ils s'accordent à un user ou à un group#member, sans limite de durée ou
+# jusqu'à une date (condition not_expired), sur l'un de ces objets :
+#
+#   cluster:<nom>                        tout le cluster
+#   project:<p>                          les namespaces labellisés openfga.rebac.io/project=<p>
+#   namespace_selector:<clé>=<valeur>    les namespaces qui portent ce label
+#   namespace:<ns>                       un namespace
+#   resource:<ns>/<groupe>/<ressource>   un type de ressource dans un namespace
+#                                        (groupe "core" pour l'API de base,
+#                                        <ns> "_cluster" pour une ressource
+#                                        cluster-wide ou une requête -A)
+#   object:<ns>/<groupe>/<ressource>/<nom>   un objet nommé (viewer y
+#                                        donne la lecture d'un Secret)
+#   object_selector:<clé>=<valeur>       lister et suivre (list, watch) les
+#                                        objets portant ce label, partout
+#                                        (lecture seule, jamais les Secrets)
+#
+# Inventaire : le webhook tient à jour user/group -> auth_way et
+# group#seen_member (voir le type group).
+#
+# Liens entre objets : le webhook envoie object -> resource -> namespace ->
+# cluster en tuples contextuels ; le réconciliateur écrit namespace -> project
+# et namespace -> namespace_selector d'après les labels des namespaces.
+
+# Moyen d'authentification auprès de Kubernetes, une entité par moyen :
+#   auth_way:oidc        utilisateurs et groupes de l'IdP (préfixe oidc:)
+#   auth_way:kubernetes  identités natives : comptes de service, groupes system:*
+type auth_way
+
+# Identité Kubernetes, sans préfixe :
+#   oidc:alice                          -> user:alice
+#   system:serviceaccount:cvat:default  -> user:system/serviceaccount/cvat/default
+# (OpenFGA refuse ":" dans l'identifiant d'un utilisateur.)
+type user
+  relations
+    define auth_way: [auth_way]
+
+# Groupe : de l'IdP (oidc:k8s_ro -> group:k8s_ro) ou natif
+# (system:authenticated -> group:system/authenticated).
+#   member       appartenance, envoyée par le webhook en tuple contextuel à
+#                chaque requête (claim groups du jeton) : c'est elle qui donne
+#                les droits, rien n'est stocké.
+#   seen_member  appartenance observée, écrite par le webhook (requêtes des
+#                utilisateurs OIDC, comptes de service du cluster) pour
+#                l'inventaire ; n'accorde jamais rien, donc un départ du
+#                groupe dans l'IdP prend effet au prochain jeton.
+type group
+  relations
+    define member: [user]
+    define seen_member: [user]
+    define auth_way: [auth_way]
+
+type cluster
+  relations
+    define admin: [user, user with not_expired, group#member, group#member with not_expired]
+    define editor: [user, user with not_expired, group#member, group#member with not_expired] or admin
+    define viewer: [user, user with not_expired, group#member, group#member with not_expired] or editor
+    define can_read: viewer
+    define can_read_secrets: editor
+    define can_write: editor
+    define can_exec: editor
+    define can_admin: admin
+
+type project
+  relations
+    define admin: [user, user with not_expired, group#member, group#member with not_expired]
+    define editor: [user, user with not_expired, group#member, group#member with not_expired] or admin
+    define viewer: [user, user with not_expired, group#member, group#member with not_expired] or editor
+
+type namespace_selector
+  relations
+    define admin: [user, user with not_expired, group#member, group#member with not_expired]
+    define editor: [user, user with not_expired, group#member, group#member with not_expired] or admin
+    define viewer: [user, user with not_expired, group#member, group#member with not_expired] or editor
+
+type namespace
+  relations
+    define cluster: [cluster]
+    define project: [project]
+    define selector: [namespace_selector]
+    define admin: [user, user with not_expired, group#member, group#member with not_expired] or admin from cluster or admin from project or admin from selector
+    define editor: [user, user with not_expired, group#member, group#member with not_expired] or admin or editor from cluster or editor from project or editor from selector
+    define viewer: [user, user with not_expired, group#member, group#member with not_expired] or editor or viewer from cluster or viewer from project or viewer from selector
+    define can_read: viewer
+    define can_read_secrets: editor
+    define can_write: editor
+    define can_exec: editor
+    define can_admin: admin
+
+type resource
+  relations
+    define namespace: [namespace]
+    define cluster: [cluster]
+    define admin: [user, user with not_expired, group#member, group#member with not_expired] or admin from namespace or admin from cluster
+    define editor: [user, user with not_expired, group#member, group#member with not_expired] or admin or editor from namespace or editor from cluster
+    define viewer: [user, user with not_expired, group#member, group#member with not_expired] or editor or viewer from namespace or viewer from cluster
+    define can_read: viewer
+    define can_read_secrets: editor
+    define can_write: editor
+    define can_exec: editor
+    define can_admin: admin
+
+type object
+  relations
+    define resource: [resource]
+    define admin: [user, user with not_expired, group#member, group#member with not_expired] or admin from resource
+    define editor: [user, user with not_expired, group#member, group#member with not_expired] or admin or editor from resource
+    # Accordé sur cet objet seulement : le lire, Secret compris. Les viewers
+    # du namespace ou du type lisent l'objet, pas un Secret.
+    define viewer: [user, user with not_expired, group#member, group#member with not_expired]
+    define can_read: viewer or editor or viewer from resource
+    define can_read_secrets: viewer or editor
+    define can_write: editor
+    define can_exec: editor
+    define can_admin: admin
+
+type object_selector
+  relations
+    define viewer: [user, user with not_expired, group#member, group#member with not_expired]
+    define can_read: viewer
+
+# Accès temporaire : le tuple porte expires_at, le webhook fournit current_time.
+condition not_expired(current_time: timestamp, expires_at: timestamp) {
+  current_time < expires_at
+}
