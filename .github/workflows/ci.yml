@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/openfga-k8s-authz
+  IMAGE: ghcr.io/geindreauq/openfga-k8s-authz   # en minuscules : un nom d'image ne peut pas en contenir d'autres
 jobs:
   test:
     runs-on: ubuntu-latest
