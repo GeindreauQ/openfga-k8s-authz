@@ -27,7 +27,7 @@ jobs:
           OPENFGA_TEST_URL: http://localhost:8081
   # Image multi-arch (amd64, arm64) publiée sur GHCR depuis main et les tags
   # vX.Y.Z, avec SBOM et provenance attachés, scannée par Trivy et signée
-  # par cosign (keyless, identité OIDC du workflow). Sur une PR : build seul.
+  # par cosign (keyless, identité OIDC du workflow). Sur une PR : build et scan.
   image:
     runs-on: ubuntu-latest
     needs: test
@@ -48,6 +48,21 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+      # Scan avant publication : image amd64 chargée localement, rien n'est
+      # poussé si Trivy trouve une faille HIGH/CRITICAL corrigeable.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: openfga-k8s-authz:scan
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Scan (vulnérabilités HIGH/CRITICAL corrigeables)
+        run: >
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+          ghcr.io/aquasecurity/trivy:latest image --severity HIGH,CRITICAL
+          --ignore-unfixed --exit-code 1 openfga-k8s-authz:scan
       - uses: docker/login-action@v3
         if: github.event_name != 'pull_request'
         with:
@@ -56,21 +71,16 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@v6
         id: build
+        if: github.event_name != 'pull_request'
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           sbom: true
           provenance: mode=max
           cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: Scan (vulnérabilités HIGH/CRITICAL corrigeables)
-        if: github.event_name != 'pull_request'
-        run: >
-          docker run --rm aquasec/trivy:latest image --severity HIGH,CRITICAL
-          --ignore-unfixed --exit-code 1 "$IMAGE@${{ steps.build.outputs.digest }}"
       - uses: sigstore/cosign-installer@v3
         if: github.event_name != 'pull_request'
       - name: Signature cosign (par digest)
