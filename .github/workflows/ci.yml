@@ -83,6 +83,8 @@ jobs:
           cache-from: type=gha
       - uses: sigstore/cosign-installer@v3
         if: github.event_name != 'pull_request'
+        with:
+          cosign-release: v3.1.6   # le défaut de l'action (v2.5.2) est trop ancien
       - name: Signature cosign (par digest)
         if: github.event_name != 'pull_request'
         run: cosign sign --yes "$IMAGE@${{ steps.build.outputs.digest }}"
