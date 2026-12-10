@@ -221,4 +221,13 @@ Recette sur un vrai cluster (utilisateurs jetables `oidc:test-*`, nettoyés à
 la fin) : `KUBECONFIG=… python3 scripts/e2e-cluster.py`.
 
 La CI (`.github/workflows/ci.yml`) vérifie le formatage, lance `go vet` et
-les tests contre un OpenFGA en service, puis construit l'image.
+les tests contre un OpenFGA en service, puis publie l'image multi-arch
+(amd64, arm64) sur `ghcr.io/geindreauq/openfga-k8s-authz` : tag au SHA court
+et `latest` depuis `main`, `X.Y.Z` et `X.Y` depuis un tag `vX.Y.Z`. L'image
+porte un SBOM et une provenance, est scannée par Trivy et signée par cosign :
+
+```bash
+cosign verify ghcr.io/geindreauq/openfga-k8s-authz:latest \
+  --certificate-identity-regexp '^https://github.com/GeindreauQ/openfga-k8s-authz/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
